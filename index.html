@@ -1,0 +1,62 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>СпортПульс</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101814;color:#eaf1eb;font:16px system-ui}main{max-width:860px;margin:auto;padding:36px 20px}header{border-bottom:1px solid #365346;padding:0 0 20px;margin-bottom:22px}h1{font-size:clamp(2rem,7vw,4rem);margin:0;color:#b9fa75}section{background:#1b2921;border:1px solid #365346;border-radius:12px;padding:20px;margin:18px 0}form{display:flex;flex-wrap:wrap;gap:12px;align-items:end}label{display:grid;gap:6px;flex:1;min-width:170px}input,select,button{padding:10px;border-radius:6px;border:1px solid #73927f;background:#101814;color:#fff;font:inherit}button{background:#b9fa75;color:#152519;font-weight:700;cursor:pointer}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border-bottom:1px solid #365346}output{display:block;margin:14px 0}
+</style><main><header><h1>СпортПульс</h1><p>Доступность табло матчей, расписаний и спортивной статистики</p></header>
+<section><h2>Подключить спортивный сервис</h2><form id="register"><label>Название<input name="name" maxlength="120" placeholder="Табло матчей" required></label><label>Адрес проверки<input name="url" type="url" placeholder="http://scoreboard/actuator/health" required></label><button>Добавить</button></form></section>
+<section><h2>Отчёт о доступности</h2><form id="report"><label>Сервис<select name="service" required></select></label><label>Начало<input name="from" type="datetime-local" required></label><label>Конец<input name="to" type="datetime-local" required></label><button>Показать</button></form><output id="result" aria-live="polite"></output><table hidden id="outages"><thead><tr><th>Начало простоя</th><th>Конец</th><th>Причины</th></tr></thead><tbody></tbody></table></section>
+<script>
+const register = document.getElementById('register');
+const report = document.getElementById('report');
+const result = document.getElementById('result');
+const outages = document.getElementById('outages');
+function localInput(date) {
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+report.elements.from.value = localInput(new Date(Date.now() - 3600000));
+report.elements.to.value = localInput(new Date());
+async function api(path, options) {
+  const response = await fetch(path, options);
+  if (!response.ok) throw new Error('Ошибка API (' + response.status + ')');
+  return response.json();
+}
+async function refresh() {
+  const targets = await api('/api/targets');
+  report.elements.service.replaceChildren(...targets.map(t => new Option(t.name, t.id)));
+}
+register.addEventListener('submit', async event => {
+  event.preventDefault();
+  try {
+    const target = await api('/api/admin/targets', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(Object.fromEntries(new FormData(register)))
+    });
+    await refresh();
+    report.elements.service.value = target.id;
+    result.textContent = 'Сервис добавлен. Первое измерение появится после запуска по расписанию.';
+    outages.hidden = true;
+  } catch (error) { result.textContent = error.message; }
+});
+report.addEventListener('submit', async event => {
+  event.preventDefault();
+  outages.hidden = true;
+  try {
+    const data = Object.fromEntries(new FormData(report));
+    const query = new URLSearchParams({
+      from: new Date(data.from).toISOString(), to: new Date(data.to).toISOString()
+    });
+    const stats = await api('/api/targets/' + data.service + '/report?' + query);
+    result.textContent = stats.availabilityPercent === null ? 'Измерений за этот период пока нет.' :
+      'Доступность ' + stats.availabilityPercent.toFixed(2) + '% · Периодов простоя: ' + stats.outages.length;
+    const rows = stats.outages.map(outage => {
+      const row = document.createElement('tr');
+      for (const value of [new Date(outage.from).toLocaleString(), new Date(outage.to).toLocaleString(), outage.reasons.join(', ')]) {
+        row.insertCell().textContent = value;
+      }
+      return row;
+    });
+    outages.tBodies[0].replaceChildren(...rows);
+    outages.hidden = rows.length === 0;
+  } catch (error) { result.textContent = error.message; }
+});
+refresh().catch(error => { result.textContent = error.message; });
+</script></main></html>
